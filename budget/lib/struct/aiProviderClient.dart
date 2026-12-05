@@ -109,11 +109,27 @@ class AiProviderResult {
 /// settings change (last-wins), so no stale callback completes afterwards.
 class AiCancellationToken {
   bool _cancelled = false;
+  Future<void>? _cancelledFuture;
+  void Function()? _notify;
 
   bool get isCancelled => _cancelled;
 
   void cancel() {
+    if (_cancelled) return;
     _cancelled = true;
+    _notify?.call();
+  }
+
+  /// Completes when cancellation is requested, allowing transports to abort.
+  Future<void> get whenCancelled {
+    if (_cancelled) return Future<void>.value();
+    return _cancelledFuture ??= () {
+      final completer = Completer<void>();
+      _notify = () {
+        if (!completer.isCompleted) completer.complete();
+      };
+      return completer.future.whenComplete(() => _notify = null);
+    }();
   }
 }
 
@@ -149,6 +165,9 @@ class AiHttpRawResponse {
 /// this client stays web-safe). Implementations must throw [TimeoutException]
 /// on timeout so the client can map it to [AiProviderErrorKind.timeout].
 abstract class AiHttpTransport {
+  /// Cancels the underlying socket/request where supported.
+  void cancel() {}
+
   Future<AiHttpRawResponse> postJson(
     Uri url, {
     required Map<String, String> headers,
@@ -357,13 +376,20 @@ class AiProviderClient {
     List<AiChatMessage> messages, {
     AiCancellationToken? cancelToken,
   }) async {
+    final Uri url = normalizeCompletionsUri(config.baseUrl);
+    _throwIfInsecure(url, config.allowInsecureLocal);
+    // Local OpenAI-compatible servers commonly have no authentication. They
+    // require the same explicit local opt-in as plain HTTP; HTTPS still
+    // requires a credential. No placeholder secret is sent.
+    final bool unauthenticatedLocal =
+        isLoopbackOrPrivateHost(url.host) && config.allowInsecureLocal;
     if (config.baseUrl.trim().isEmpty) {
       throw const AiProviderError(
         AiProviderErrorKind.invalidConfig,
         'baseUrl is missing',
       );
     }
-    if (config.apiKey.trim().isEmpty) {
+    if (config.apiKey.trim().isEmpty && !unauthenticatedLocal) {
       throw const AiProviderError(
         AiProviderErrorKind.invalidConfig,
         'apiKey is missing',
@@ -391,9 +417,6 @@ class AiProviderClient {
       }
     }
 
-    final Uri url = normalizeCompletionsUri(config.baseUrl);
-    _throwIfInsecure(url, config.allowInsecureLocal);
-
     void throwIfCancelled() {
       if (cancelToken != null && cancelToken.isCancelled) {
         throw const AiProviderError(
@@ -411,7 +434,8 @@ class AiProviderClient {
     });
     final Map<String, String> headers = {
       'Content-Type': 'application/json',
-      'Authorization': 'Bearer ${config.apiKey}',
+      if (config.apiKey.trim().isNotEmpty)
+        'Authorization': 'Bearer ${config.apiKey}',
     };
 
     final int maxAttempts = config.maxRetries < 0 ? 1 : 1 + config.maxRetries;
@@ -420,13 +444,30 @@ class AiProviderClient {
       throwIfCancelled();
       AiHttpRawResponse response;
       try {
-        response = await transport.postJson(
+        final request = transport.postJson(
           url,
           headers: headers,
           body: body,
           connectTimeout: config.connectTimeout,
           receiveTimeout: config.receiveTimeout,
         );
+        if (cancelToken == null) {
+          response = await request;
+        } else {
+          response = await Future.any<AiHttpRawResponse>([
+            request,
+            cancelToken.whenCancelled.then((_) {
+              transport.cancel();
+              throw const AiProviderError(
+                AiProviderErrorKind.cancelled,
+                'request was cancelled',
+              );
+            }),
+          ]);
+          // The losing future must not become an unhandled async error.
+          request.ignore();
+          cancelToken.whenCancelled.ignore();
+        }
       } on TimeoutException {
         throw const AiProviderError(
           AiProviderErrorKind.timeout,

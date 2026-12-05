@@ -16,6 +16,13 @@ import 'aiProviderClient.dart';
 
 /// `dart:io`-backed [AiHttpTransport] for production wiring. Not used by tests.
 class DartIoAiTransport implements AiHttpTransport {
+  HttpClient? _client;
+
+  @override
+  void cancel() {
+    _client?.close(force: true);
+  }
+
   @override
   Future<AiHttpRawResponse> postJson(
     Uri url, {
@@ -25,6 +32,7 @@ class DartIoAiTransport implements AiHttpTransport {
     required Duration receiveTimeout,
   }) async {
     final HttpClient client = HttpClient()..connectionTimeout = connectTimeout;
+    _client = client;
     try {
       final HttpClientRequest request = await client.postUrl(url);
       headers.forEach(request.headers.set);
@@ -47,6 +55,7 @@ class DartIoAiTransport implements AiHttpTransport {
       );
     } finally {
       client.close(force: true);
+      if (identical(_client, client)) _client = null;
     }
   }
 }

@@ -76,6 +76,9 @@ class ScriptedTransport implements AiHttpTransport {
   }
 
   @override
+  void cancel() {}
+
+  @override
   Future<AiHttpRawResponse> postJson(
     Uri url, {
     required Map<String, String> headers,
@@ -720,6 +723,51 @@ Future<void> main() async {
     check('P-13 [no crash, typed error]', e != null);
   }
 
+  // Local unauthenticated OpenAI-compatible servers: explicit local opt-in,
+  // no placeholder API key and no Authorization header.
+  {
+    final ScriptedTransport t = ScriptedTransport([
+      jsonResponse(200, okBody('local-no-key')),
+    ]);
+    final AiProviderClient client = AiProviderClient(
+      config: baseConfig(
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        apiKey: '',
+        allowInsecureLocal: true,
+      ),
+      transport: t,
+    );
+    final AiProviderResult r = await client.completeChat(const [
+      AiChatMessage(role: 'user', content: 'local test'),
+    ]);
+    check('local unauthenticated [success]', r.text == 'local-no-key');
+    check(
+      'local unauthenticated [no auth header]',
+      t.lastHeaders?.containsKey('Authorization') == false,
+    );
+  }
+
+  // Cancellation must abort a hung request, not wait for its response.
+  {
+    final HangingFake t = HangingFake();
+    final AiCancellationToken token = AiCancellationToken();
+    final AiProviderClient client = AiProviderClient(
+      config: baseConfig(),
+      transport: t,
+    );
+    final Future<AiProviderResult> pending = client.completeChat(const [
+      AiChatMessage(role: 'user', content: 'cancel me'),
+    ], cancelToken: token);
+    await Future<void>.delayed(Duration.zero);
+    token.cancel();
+    await checkThrows(
+      'in-flight cancellation [aborts hung request]',
+      AiProviderErrorKind.cancelled,
+      () => pending.timeout(const Duration(seconds: 1)),
+    );
+    check('in-flight cancellation [transport socket cancelled]', t.cancelled);
+  }
+
   // P-14 + P-10 sweep: no captured error text or debug string leaks the key.
   check(
     'P-10/P-14 [no key in any error text]',
@@ -729,7 +777,10 @@ Future<void> main() async {
     'P-14 [tests used fake transports only]',
     _transportsUsed.isNotEmpty &&
         _transportsUsed.every(
-          (AiHttpTransport t) => t is ScriptedTransport || t is ConcurrencyFake,
+          (AiHttpTransport t) =>
+              t is ScriptedTransport ||
+              t is ConcurrencyFake ||
+              t is HangingFake,
         ),
   );
 
@@ -737,6 +788,28 @@ Future<void> main() async {
   if (_failed > 0) {
     throw StateError('$_failed check(s) failed');
   }
+}
+
+class HangingFake implements AiHttpTransport {
+  bool cancelled = false;
+
+  HangingFake() {
+    _transportsUsed.add(this);
+  }
+
+  @override
+  void cancel() {
+    cancelled = true;
+  }
+
+  @override
+  Future<AiHttpRawResponse> postJson(
+    Uri url, {
+    required Map<String, String> headers,
+    required String body,
+    required Duration connectTimeout,
+    required Duration receiveTimeout,
+  }) => Completer<AiHttpRawResponse>().future;
 }
 
 /// Transport that routes concurrent calls by request content through gates,
@@ -747,6 +820,9 @@ class ConcurrencyFake implements AiHttpTransport {
   ConcurrencyFake(this.gates) {
     _transportsUsed.add(this);
   }
+
+  @override
+  void cancel() {}
 
   @override
   Future<AiHttpRawResponse> postJson(
