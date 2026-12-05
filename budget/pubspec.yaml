@@ -118,6 +118,12 @@ flutter_icons:
 dev_dependencies:
   drift_dev: ^2.14.0
   build_runner: ^2.4.7
+  flutter_test:
+    sdk: flutter
+
+# Flutter 3.50.2's flutter_localizations pins intl 0.20.3.
+dependency_overrides:
+  intl: ^0.20.3
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
