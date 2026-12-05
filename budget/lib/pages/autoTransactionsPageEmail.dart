@@ -66,14 +66,16 @@ Future<bool> requestReadNotificationPermission() async {
 
 onNotification(ServiceNotificationEvent event) async {
   // Only live posted notifications may start a draft. Dismissals
-  // (`hasRemoved == true`), in-progress ongoing notifications, packages
+  // (`hasRemoved == true`), packages
   // outside the user-configured allowlist (default allow-all, so existing
   // templates keep working), and empty notifications are skipped.
   // Skipped events never reach the dedupe cache, so a removal can never
   // suppress the later live post of the same purchase.
   final NotificationDecision decision = shouldQueueNotification(
-    hasRemoved: event.hasRemoved,
-    onGoing: event.onGoing,
+    // The pinned plugin exposes neither ongoing status nor notification key;
+    // null removal status is treated as a live post for backwards compatibility.
+    hasRemoved: event.hasRemoved ?? false,
+    onGoing: false,
     packageName: event.packageName,
     allowlist:
         parsePackageAllowlist(appStateSettings["notificationPackageAllowlist"]),
@@ -86,8 +88,8 @@ onNotification(ServiceNotificationEvent event) async {
   // distinct same-merchant purchases: the key includes the full text, so a
   // second tap with a different amount still opens its own draft.
   final String dedupeKey = notificationDedupeKey(
-    packageName: event.packageName,
-    notificationId: event.id,
+    packageName: event.packageName ?? '',
+    notificationId: event.id ?? 0,
     title: event.title,
     content: event.content,
   );
@@ -203,8 +205,8 @@ String getNotificationMessage(ServiceNotificationEvent event) {
   // (bigText) and grouped (textLines) fields are merged when a future
   // plugin/native upgrade makes them available.
   return buildNotificationMessageString(
-    packageName: event.packageName,
-    hasRemoved: event.hasRemoved,
+    packageName: event.packageName ?? '',
+    hasRemoved: event.hasRemoved ?? false,
     title: event.title,
     content: event.content,
   );

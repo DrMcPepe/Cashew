@@ -103,18 +103,9 @@ the upstream repo.
 
 ## 4. Verification (exact)
 
-- `dart analyze budget/lib/functions/notificationCapture.dart` →
-  `No issues found!`
-- Standalone plain-`dart` runner mirroring every committed test assertion
-  (helper is import-free, so it runs without package resolution):
-  41/41 PASS, `ALL CHECKS PASSED`.
-- `flutter test test/notificationCapture_test.dart` and
-  `flutter pub get` FAIL pre-existing and unrelated (no deps added by this
-  lane): `intl ^0.18.1` vs `easy_localization → flutter_localizations →
-  intl ^0.20.3` under installed Flutter 3.50.2. The committed `flutter_test`
-  file follows repo convention and runs wherever `pub get` succeeds
-  (CI/pinned SDK). Reported, not worked around (no dependency smuggling).
-- Real Android device proof: NOT available here — no device, no
-  `walletnfcrel` traffic. Code tests above are green; on-device confirmation
-  (live tap posts draft, dismissal posts none, reconnect re-post dedupes,
-  background-delivery limits) remains a QA device gate.
+- Final integration pass includes coordinator fixes for the pinned plugin's nullable `id`, `packageName`, and `hasRemoved`, and removal of the unsupported `event.onGoing` access (`notification_listener_service 0.3.3` does not expose ongoing status).
+- `flutter test test/notificationCapture_test.dart` on the final diff plus the separate test-compatibility commit: **29/29 tests passed**.
+- `dart analyze lib/functions/notificationCapture.dart lib/pages/autoTransactionsPageEmail.dart lib/widgets/util/appLinks.dart`: **zero errors**. Four pre-existing deprecation infos only (`material.dart` and `withOpacity` on untouched lines).
+- Standalone plain-`dart` runner: 41/41 PASS.
+- Stock upstream `pubspec.yaml` still needs the separate Flutter test-compatibility branch to resolve `intl ^0.18.1` versus SDK-pinned `intl ^0.20.3`; no dependency change is smuggled into this feature branch.
+- Real Android device proof: NOT available here — no device, no `walletnfcrel` traffic. On-device confirmation (live tap posts draft, dismissal posts none, reconnect re-post dedupes, background-delivery limits) remains a QA device gate. No background process-death or expanded-text capture is claimed.
