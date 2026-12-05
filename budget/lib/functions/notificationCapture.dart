@@ -60,10 +60,11 @@ const int maxRecentNotifications = 50;
 /// How long an identical notification key suppresses re-queueing.
 ///
 /// Rationale: Android re-emits `onNotificationPosted` for updates/reconnects
-/// within seconds. Distinct same-merchant/same-amount purchases minutes apart
-/// must still both surface (the user confirms each draft anyway, so a rare
-/// duplicate draft is low-harm while a missed purchase is worse).
-const Duration defaultNotificationDedupeWindow = Duration(minutes: 10);
+/// within a short update burst. The plugin has no stable notification key or
+/// timestamp, so a longer window could silently discard two real purchases at
+/// the same merchant for the same amount. After five seconds, prefer a
+/// user-confirmed duplicate draft over silently losing a legitimate payment.
+const Duration defaultNotificationDedupeWindow = Duration(seconds: 5);
 
 /// Upper bound of keys remembered by [NotificationDedupeCache].
 const int defaultNotificationDedupeMaxEntries = 500;

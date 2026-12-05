@@ -35,9 +35,9 @@ the upstream repo.
   Android notification id + FULL normalized text: identical re-posts
   (updates, reconnects) collapse (W-03); distinct purchases never merge
   (W-04). Same content after the window (tested at 25h, W-05) is treated as
-  new. Same-merchant/same-amount taps inside the 10-minute window are the one
-  documented edge (second tap suppressed); over-queueing is preferred
-  elsewhere because drafts are user-confirmed, never silent saves.
+  new. The final window is five seconds to suppress listener update bursts;
+  after that, a possible duplicate gets a user-confirmed draft rather than
+  being silently lost. The plugin lacks a stable notification key/timestamp.
 
 ## 2. What changed (wallet lane only)
 
