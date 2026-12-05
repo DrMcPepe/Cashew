@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/functions/notificationCapture.dart';
 import 'package:budget/pages/addEmailTemplate.dart';
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/autoTransactionsPageEmail.dart';
@@ -258,7 +259,9 @@ Future processMessageToParse(
     BuildContext context, Map<String, String?> params) async {
   String messageString = params["messageToParse"].toString();
   recentCapturedNotifications.insert(0, messageString);
-  recentCapturedNotifications.take(50);
+  // Shared bound with the notification stream path: Iterable.take does not
+  // mutate, so cap explicitly (unbounded list retains PII).
+  capRecentNotifications(recentCapturedNotifications);
   dynamic result = await queueTransactionFromMessage(
     messageString,
     willPushRoute: true,

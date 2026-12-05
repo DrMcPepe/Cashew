@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:budget/colors.dart';
 import 'package:budget/database/tables.dart';
+import 'package:budget/functions/notificationCapture.dart';
 import 'package:budget/pages/addEmailTemplate.dart';
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/editCategoriesPage.dart';
@@ -25,6 +26,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/functions/transactionAmountParsing.dart';
 import 'package:googleapis/gmail/v1.dart' as gMail;
 import 'package:html/parser.dart';
 import 'package:notification_listener_service/notification_event.dart';
@@ -34,6 +36,13 @@ import 'addButton.dart';
 
 StreamSubscription<ServiceNotificationEvent>? notificationListenerSubscription;
 List<String> recentCapturedNotifications = [];
+
+/// Remembers recently queued notifications so repeated deliveries of the same
+/// Android notification (updates, listener reconnects) open only one draft.
+/// Keys bind package + notification id + full normalized text, so distinct
+/// same-merchant purchases (different amounts) are never merged.
+final NotificationDedupeCache notificationDedupeCache =
+    NotificationDedupeCache();
 
 Future initNotificationScanning() async {
   if (getPlatform(ignoreEmulation: true) != PlatformOS.isAndroid) return;
@@ -57,10 +66,43 @@ Future<bool> requestReadNotificationPermission() async {
 }
 
 onNotification(ServiceNotificationEvent event) async {
+  // Only live posted notifications may start a draft. Dismissals
+  // (`hasRemoved == true`), packages
+  // outside the user-configured allowlist (default allow-all, so existing
+  // templates keep working), and empty notifications are skipped.
+  // Skipped events never reach the dedupe cache, so a removal can never
+  // suppress the later live post of the same purchase.
+  final NotificationDecision decision = shouldQueueNotification(
+    // The pinned plugin exposes neither ongoing status nor notification key;
+    // null removal status is treated as a live post for backwards compatibility.
+    hasRemoved: event.hasRemoved ?? false,
+    onGoing: false,
+    packageName: event.packageName,
+    allowlist:
+        parsePackageAllowlist(appStateSettings["notificationPackageAllowlist"]),
+    title: event.title,
+    content: event.content,
+  );
+  if (decision != NotificationDecision.process) return;
+
+  // Collapse repeated deliveries of the same notification without merging
+  // distinct same-merchant purchases: the key includes the full text, so a
+  // second tap with a different amount still opens its own draft.
+  final String dedupeKey = notificationDedupeKey(
+    packageName: event.packageName ?? '',
+    notificationId: event.id ?? 0,
+    title: event.title,
+    content: event.content,
+  );
+  if (notificationDedupeCache.shouldProcess(dedupeKey) == false) return;
+
   String messageString = getNotificationMessage(event);
   recentCapturedNotifications.insert(0, messageString);
-  recentCapturedNotifications.take(50);
-  queueTransactionFromMessage(messageString);
+  capRecentNotifications(recentCapturedNotifications);
+  // W-12 gate: notification drafts are ALWAYS user-confirmed via
+  // AddTransactionPage. Never pass willPushRoute: false here — that branch
+  // silently inserts into the database with no confirmation.
+  queueTransactionFromMessage(messageString, willPushRoute: true);
 }
 
 class InitializeNotificationService extends StatefulWidget {
@@ -158,14 +200,17 @@ Future queueTransactionFromMessage(String messageString,
 }
 
 String getNotificationMessage(ServiceNotificationEvent event) {
-  String output = "";
-  output = output + "Package name: " + event.packageName.toString() + "\n";
-  output =
-      output + "Notification removed: " + event.hasRemoved.toString() + "\n";
-  output = output + "\n----\n\n";
-  output = output + "Notification Title: " + event.title.toString() + "\n\n";
-  output = output + "Notification Content: " + event.content.toString();
-  return output;
+  // Layout is defined in notificationCapture.dart and kept byte-identical to
+  // the historical format so existing ScannerTemplates keep matching.
+  // NOTE: the plugin only forwards EXTRA_TITLE/EXTRA_TEXT; expanded
+  // (bigText) and grouped (textLines) fields are merged when a future
+  // plugin/native upgrade makes them available.
+  return buildNotificationMessageString(
+    packageName: event.packageName ?? '',
+    hasRemoved: event.hasRemoved ?? false,
+    title: event.title,
+    content: event.content,
+  );
 }
 
 class AutoTransactionsPageNotifications extends StatefulWidget {
@@ -220,16 +265,21 @@ class _AutoTransactionsPageNotificationsState
               if (status == false) {
                 await updateSettings("notificationScanning", false,
                     updateGlobalState: false);
+                // No consent, no retention: drop captured notification text.
+                recentCapturedNotifications.clear();
               } else {
                 initNotificationScanning();
               }
             } else {
               notificationListenerSubscription?.cancel();
+              // Opt-out drops retained notification text (merchants, amounts,
+              // card suffixes are PII) held for template debugging.
+              recentCapturedNotifications.clear();
             }
           },
           title: "Notification Transactions",
           description:
-              "When a notification is dismissed and the app is open, attempt to add a transaction given its information. Create a template so Cashew understands the format of a notification.",
+              "When a notification is posted while the app is running, attempt to add a transaction given its information. Create a template so Cashew understands the format of a notification.",
           initialValue: appStateSettings["notificationScanning"],
         ),
         StreamBuilder<List<ScannerTemplate>>(
@@ -626,15 +676,11 @@ String? getTransactionTitleFromEmail(String messageString,
 
 double? getTransactionAmountFromEmail(String messageString,
     String amountTransactionBefore, String amountTransactionAfter) {
-  double? amountDouble;
   try {
-    int startIndex = messageString.indexOf(amountTransactionBefore) +
-        amountTransactionBefore.length;
-    int endIndex = messageString.indexOf(amountTransactionAfter, startIndex);
-    String amountString = messageString.substring(startIndex, endIndex);
-    amountDouble = double.parse(amountString.replaceAll(RegExp('[^0-9.]'), ''));
+    return extractTransactionAmount(
+        messageString, amountTransactionBefore, amountTransactionAfter);
   } catch (e) {}
-  return amountDouble;
+  return null;
 }
 
 class GmailApiScreen extends StatefulWidget {
