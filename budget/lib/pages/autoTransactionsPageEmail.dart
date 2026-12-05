@@ -25,6 +25,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/functions/transactionAmountParsing.dart';
 import 'package:googleapis/gmail/v1.dart' as gMail;
 import 'package:html/parser.dart';
 import 'package:notification_listener_service/notification_event.dart';
@@ -626,15 +627,11 @@ String? getTransactionTitleFromEmail(String messageString,
 
 double? getTransactionAmountFromEmail(String messageString,
     String amountTransactionBefore, String amountTransactionAfter) {
-  double? amountDouble;
   try {
-    int startIndex = messageString.indexOf(amountTransactionBefore) +
-        amountTransactionBefore.length;
-    int endIndex = messageString.indexOf(amountTransactionAfter, startIndex);
-    String amountString = messageString.substring(startIndex, endIndex);
-    amountDouble = double.parse(amountString.replaceAll(RegExp('[^0-9.]'), ''));
+    return extractTransactionAmount(
+        messageString, amountTransactionBefore, amountTransactionAfter);
   } catch (e) {}
-  return amountDouble;
+  return null;
 }
 
 class GmailApiScreen extends StatefulWidget {
