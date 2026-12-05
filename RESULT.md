@@ -1,18 +1,18 @@
 # Cashew integration verification
 
-Combined branches: locale amount parsing, Wallet notification capture, OpenAI-compatible provider foundation, and the separate Flutter test-compatibility commit.
+Component fork PRs (upstream restricts new PR creation):
+- #1 Locale parser: 27 real Flutter tests passed.
+- #2 Wallet capture: 30 real Flutter tests passed, including a 5-second dedupe boundary test and later identical-purchase acceptance.
+- #3 Provider foundation: 145 mocked checks passed.
 
-Fork PRs (upstream restricts new pull-request creation):
-- https://github.com/DrMcPepe/Cashew/pull/1 — locale parser, 27 real Flutter tests.
-- https://github.com/DrMcPepe/Cashew/pull/2 — Wallet capture, 29 real Flutter tests.
-- https://github.com/DrMcPepe/Cashew/pull/3 — provider foundation, 145 mocked checks.
+This branch combines all three plus a test-only Flutter SDK compatibility commit.
 
-## Verified behavior
-- Locale-safe grouped/decimal amounts, NBSP, refunds, fail-closed malformed/multiple values, no stored-data migration.
-- Live-posted notification capture with removal skipping, distinct-purchase dedupe, bounded/cleared PII, and user-confirmed drafts only.
-- Optional OpenAI-compatible transport with HTTPS/local opt-in, timeouts, bounded retries, active cancellation, keyless local inference, and secure-storage contract.
+## Final safety decisions
+- Notification update dedupe lasts five seconds. Later possible duplicate purchases produce a user-confirmed draft rather than being silently discarded.
+- Notification capture never silently writes a financial transaction.
+- Provider transport supports active cancellation and explicit-local keyless inference; it is not an AI insights UI or legacy-Gemini integration.
 
 ## Limitations
 - Pixel/Android notification behavior still requires an on-device test; process-death and expanded/grouped text delivery are not claimed.
-- Provider is a transport foundation, not a receipt parser or legacy-Gemini integration.
-- Existing archive dependency advisories are documented separately; no broad dependency upgrades are part of the feature lanes.
+- Provider secure-storage is an interface; UI wiring is follow-up scope.
+- Existing archive dependency advisories remain separately documented.

@@ -327,6 +327,15 @@ void main() {
       expect(cache.shouldProcess(key, nowMs: 25 * 3600 * 1000), isTrue);
     });
 
+    test('default suppresses only update bursts, not later repeat purchases', () {
+      final NotificationDedupeCache cache = NotificationDedupeCache();
+      const String key = 'pkg|1|COP 72,300.00';
+      expect(cache.shouldProcess(key, nowMs: 0), isTrue);
+      expect(cache.shouldProcess(key, nowMs: 4999), isFalse);
+      expect(cache.shouldProcess(key, nowMs: 5000), isTrue);
+      expect(defaultNotificationDedupeWindow, Duration(seconds: 5));
+    });
+
     test('W-04 logic: different amounts do not suppress each other', () {
       final NotificationDedupeCache cache = NotificationDedupeCache();
       expect(cache.shouldProcess('pkg|1|COP 72,300.00', nowMs: 0), isTrue);
